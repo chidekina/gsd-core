@@ -834,10 +834,16 @@ function runStatusline() {
     // of the total window, but users can override it via CLAUDE_CODE_AUTO_COMPACT_WINDOW
     // (a token count). When the env var is set, compute the buffer % dynamically so
     // the meter correctly reflects early-compaction configurations (#2219).
-    const totalCtx = data.context_window?.total_tokens || 1_000_000;
+    // With CLAUDE_CODE_AUTO_COMPACT_WINDOW set, Claude Code's remaining_percentage is already
+    // relative to THAT window (measured 2026-12-04, v2.1.337: acw=400000, 252k tokens used ->
+    // remaining 36, i.e. 252k/394k). Deriving the buffer from total_tokens (absent -> the
+    // 1M fallback) subtracted a 60% reserve a second time and pinned the meter at 100%.
+    // The reserve left is what is not usable before compaction fires: 100 - the override
+    // percentage (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE), or none when that is not set.
     const acw = parseInt(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW || '0', 10);
+    const pctOverride = parseInt(process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE || '0', 10);
     const AUTO_COMPACT_BUFFER_PCT = acw > 0
-      ? Math.min(100, Math.max(0, (1 - acw / totalCtx) * 100))
+      ? (pctOverride > 0 && pctOverride < 100 ? 100 - pctOverride : 0)
       : 16.5;
     let ctx = '';
     if (remaining != null) {
