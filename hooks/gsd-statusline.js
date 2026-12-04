@@ -831,9 +831,7 @@ function runStatusline() {
 
     // Context window display (shows USED percentage scaled to usable context)
     // Claude Code reserves a buffer for autocompact. By default this is ~16.5%
-    // of the total window, but users can override it via CLAUDE_CODE_AUTO_COMPACT_WINDOW
-    // (a token count). When the env var is set, compute the buffer % dynamically so
-    // the meter correctly reflects early-compaction configurations (#2219).
+    // of the total window; early-compaction configurations are handled below (#2219).
     // With CLAUDE_CODE_AUTO_COMPACT_WINDOW set, Claude Code's remaining_percentage is already
     // relative to THAT window (measured 2026-12-04, v2.1.337: acw=400000, 252k tokens used ->
     // remaining 36, i.e. 252k/394k). Deriving the buffer from total_tokens (absent -> the
