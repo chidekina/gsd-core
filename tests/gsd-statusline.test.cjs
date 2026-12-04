@@ -640,7 +640,7 @@ describe('context meter respects CLAUDE_CODE_AUTO_COMPACT_WINDOW (#2219)', () =>
    *   - rawUsedPct: the raw value written to the bridge file (100 - remaining,
    *     CC-consistent per #2451 fix)
    */
-  function runHook(remainingPct, totalTokens, acwEnv) {
+  function runHook(remainingPct, totalTokens, acwEnv, pctOverrideEnv) {
     const sessionId = `test-2219-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const payload = JSON.stringify({
       model: { display_name: 'Claude' },
@@ -657,6 +657,11 @@ describe('context meter respects CLAUDE_CODE_AUTO_COMPACT_WINDOW (#2219)', () =>
       env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(acwEnv);
     } else {
       delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+    }
+    if (pctOverrideEnv != null) {
+      env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE = String(pctOverrideEnv);
+    } else {
+      delete env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE;
     }
 
     const r = runHookSeam(hookPath, [], { input: payload, env, timeoutMs: STATUSLINE_HOOK_TIMEOUT_MS });
@@ -688,13 +693,30 @@ describe('context meter respects CLAUDE_CODE_AUTO_COMPACT_WINDOW (#2219)', () =>
     assert.strictEqual(normalizedUsed, 60);
   });
 
-  test('CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000: 50% remaining → 100% normalized bar display', () => {
-    // ACW = 400k usable tokens out of 1M total → usable fraction = 40%, buffer = 60%.
-    // (1 - 400000/1000000) * 100 = 60% buffer. With 50% remaining already below the
-    // 60% buffer threshold, usableRemaining = max(0, (50-60)/(100-60)*100) = 0%,
-    // normalized used = 100 (bar shows full — context is within the compact-trigger buffer).
+  // Measured 2026-12-04 (Claude Code 2.1.337, window 400000): ~252k tokens used ->
+  // remaining_percentage 36. remaining is already relative to the compact window, so the
+  // window must NOT be turned into a second buffer through total_tokens (it pinned the
+  // meter at 100% at ~64% real use). The reserve is what the override percentage leaves.
+  test('window set, no override percentage: no reserve, 50% remaining -> 50% bar', () => {
     const { normalizedUsed } = runHook(50, 1_000_000, 400_000);
-    assert.strictEqual(normalizedUsed, 100);
+    assert.strictEqual(normalizedUsed, 50);
+  });
+
+  test('window 400000 + override 70: 36% remaining -> 91% bar, whatever total_tokens says', () => {
+    assert.strictEqual(runHook(36, undefined, 400_000, 70).normalizedUsed, 91);
+    assert.strictEqual(runHook(36, 1_000_000, 400_000, 70).normalizedUsed, 91);
+    assert.strictEqual(runHook(36, 400_000, 400_000, 70).normalizedUsed, 91);
+  });
+
+  test('window 400000 + override 70: 100% at the compact point, low with room', () => {
+    assert.strictEqual(runHook(30, undefined, 400_000, 70).normalizedUsed, 100);
+    assert.strictEqual(runHook(80, undefined, 400_000, 70).normalizedUsed, 29);
+  });
+
+  test('override outside 1..99 is not a reserve (0, 100, 150, abc)', () => {
+    for (const pct of ['0', '100', '150', 'abc']) {
+      assert.strictEqual(runHook(36, undefined, 400_000, pct).normalizedUsed, 64, `override ${pct}`);
+    }
   });
 
   test('CLAUDE_CODE_AUTO_COMPACT_WINDOW=0 falls back to default buffer', () => {
@@ -704,9 +726,9 @@ describe('context meter respects CLAUDE_CODE_AUTO_COMPACT_WINDOW (#2219)', () =>
   });
 
   test('ACW exceeds total context: buffer clamped to 0% — used reflects real remaining', () => {
-    // Pathological: ACW > totalCtx → (1 - 2M/1M) * 100 = -100% → clamped to 0%.
+    // Pathological: ACW > totalCtx. Since the window-relative fix total_tokens no longer
+    // enters the buffer; a window with no override is a 0% reserve, so used = real remaining.
     // With 0% buffer, usableRemaining = 50%, normalized used = 50.
-    // The Math.max(0, ...) clamp prevents negative buffer from inverting the display.
     const { normalizedUsed } = runHook(50, 1_000_000, 2_000_000);
     assert.strictEqual(normalizedUsed, 50);
   });
@@ -723,6 +745,8 @@ describe('context meter respects CLAUDE_CODE_AUTO_COMPACT_WINDOW (#2219)', () =>
 
 // ─── auto-compact buffer boundary tests (#1194) ─────────────────────────────
 
+// Regression guard for the removed total_tokens-derived buffer (#1194): the boundary names below
+// describe that formula; the hook now ignores total_tokens, a window with no override is a 0% reserve.
 describe('context meter boundary: acw at/near totalCtx does not pin used at 100% (#1194)', () => {
   const { execFileSync } = require('node:child_process');
   const hookPath = path.join(__dirname, '..', 'hooks', 'gsd-statusline.js');
@@ -749,6 +773,7 @@ describe('context meter boundary: acw at/near totalCtx does not pin used at 100%
     } else {
       delete env.CLAUDE_CODE_AUTO_COMPACT_WINDOW;
     }
+    delete env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE;
 
     let stdout = '';
     try {
@@ -800,8 +825,8 @@ describe('context meter boundary: acw at/near totalCtx does not pin used at 100%
     );
   });
 
-  // acw == totalCtx + 1 (exceeds total): buffer would be negative without a clamp;
-  // the Math.max(0,...) clamp should keep buffer=0%, not a negative value.
+  // acw == totalCtx + 1 (exceeds total): the old formula went negative here without a clamp;
+  // now the buffer is 0% by construction (no override), so used must still reflect real remaining.
   test('acw = totalCtx + 1: does not produce negative buffer (clamp prevents it)', () => {
     const totalCtx = 1_000_000;
     const acw = totalCtx + 1; // 1000001
