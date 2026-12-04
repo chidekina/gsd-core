@@ -837,7 +837,8 @@ function runStatusline() {
     // remaining 36, i.e. 252k/394k). Deriving the buffer from total_tokens (absent -> the
     // 1M fallback) subtracted a 60% reserve a second time and pinned the meter at 100%.
     // The reserve left is what is not usable before compaction fires: 100 - the override
-    // percentage (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE), or none when that is not set.
+    // percentage (CLAUDE_AUTOCOMPACT_PCT_OVERRIDE). With no override the reserve is ASSUMED 0:
+    // where Claude Code compacts in that case is not measured (see chidekina/gsd-core#13 trail).
     const acw = parseInt(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW || '0', 10);
     const pctOverride = parseInt(process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE || '0', 10);
     const AUTO_COMPACT_BUFFER_PCT = acw > 0
